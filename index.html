@@ -1,0 +1,1436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>微信聊天逐条弹出视频生成器（纯本地离线版）</title>
+<script src="./lib/mp4-muxer.js"></script>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-2: #162033;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --primary: #10b981;
+    --primary-hover: #059669;
+    --accent: #38bdf8;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { font-size: 17px; font-weight: 700; }
+  .badge {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+  }
+  .badge.warn {
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+  .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 270px minmax(320px, 1fr) 330px;
+    gap: 14px;
+    padding: 14px;
+    max-width: 1600px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  @media (max-width: 1080px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: #273449;
+    color: var(--text);
+    padding: 7px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background .15s, border-color .15s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn:hover:not(:disabled) { background: #334155; border-color: #475569; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #042f2e;
+    font-weight: 700;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: #ecfdf5; }
+  .btn-danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+  .btn-danger:hover:not(:disabled) { background: rgba(239,68,68,.28); }
+  .btn-sm { padding: 4px 8px; font-size: 12px; }
+
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: 8px;
+    padding: 18px 10px;
+    text-align: center;
+    cursor: pointer;
+    background: var(--panel-2);
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--primary);
+    background: rgba(16, 185, 129, 0.08);
+  }
+  .dropzone p { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+  .page-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    max-height: calc(100vh - 280px);
+    min-height: 180px;
+  }
+  .page-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--panel-2);
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .page-item:hover { border-color: #475569; }
+  .page-item.active { border-color: var(--primary); background: rgba(16, 185, 129, 0.12); }
+  .page-thumb {
+    width: 34px;
+    height: 54px;
+    object-fit: cover;
+    border-radius: 4px;
+    background: #000;
+    flex-shrink: 0;
+  }
+  .page-meta { flex: 1; min-width: 0; }
+  .page-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-sub { font-size: 11px; color: var(--muted); }
+  .page-ops { display: flex; flex-direction: column; gap: 3px; }
+  .icon-btn {
+    border: none;
+    background: rgba(255,255,255,0.06);
+    color: var(--muted);
+    width: 22px;
+    height: 18px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 1;
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.16); color: var(--text); }
+
+  .preview-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #090d16;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    padding: 12px;
+    position: relative;
+    min-height: 460px;
+  }
+  #previewCanvas {
+    max-width: 100%;
+    max-height: calc(100vh - 250px);
+    border-radius: 6px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5);
+    cursor: pointer;
+    display: none;
+  }
+  .empty-tip { color: var(--muted); text-align: center; font-size: 13px; padding: 24px; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .field label { font-size: 12px; color: var(--muted); }
+  .field strong { font-size: 12px; color: var(--text); }
+  input[type="range"] { width: 100%; accent-color: var(--primary); }
+  input[type="text"], select {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .divider { height: 1px; background: var(--border); margin: 2px 0; }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .stat-box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px;
+    text-align: center;
+  }
+  .stat-box .num { font-size: 16px; font-weight: 700; color: var(--primary); }
+  .stat-box .lbl { font-size: 11px; color: var(--muted); }
+
+  .progress-wrap { display: none; flex-direction: column; gap: 6px; }
+  .progress-wrap.show { display: flex; }
+  .bar-bg { width: 100%; height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; width: 0%; background: var(--primary); transition: width .1s linear; }
+  .note {
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--panel-2);
+    border-left: 3px solid var(--accent);
+    padding: 8px 10px;
+    border-radius: 4px;
+  }
+  .note.warn { border-left-color: var(--warn); color: #fde68a; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>微信聊天逐条弹出视频生成器</h1>
+    <span class="badge">纯本地处理 · 零上传</span>
+    <span id="envBadge" class="badge">检测编码器...</span>
+  </div>
+  <div class="header-actions">
+    <button class="btn" id="btnDemo">加载演示素材（深+浅色）</button>
+    <button class="btn btn-danger" id="btnClear">清空素材</button>
+  </div>
+</header>
+
+<main>
+  <!-- 左侧：图片列表 -->
+  <section class="card">
+    <div class="card-title">
+      <span>1. 聊天截图列表</span>
+      <span id="pageCountLbl" style="font-size:12px;color:var(--muted)">0 张</span>
+    </div>
+    <div class="dropzone" id="dropzone">
+      <div style="font-weight:600;">点击或拖拽截图到此处</div>
+      <p>支持 PNG / JPG / WebP，自动按数字排序<br>同时兼容微信深色与浅色背景</p>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden />
+    </div>
+    <div class="page-list" id="pageList"></div>
+  </section>
+
+  <!-- 中间：可视化预览与点击纠错 -->
+  <section class="card">
+    <div class="card-title">
+      <span id="previewTitle">2. 识别预览与点击纠错</span>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-sm" id="btnTestPage" disabled>▶ 试看当前页</button>
+        <button class="btn btn-sm" id="btnStopTest" style="display:none;">■ 停止试看</button>
+      </div>
+    </div>
+    <div class="preview-stage">
+      <div class="empty-tip" id="emptyTip">
+        请先在左侧拖入微信聊天截图，或点击右上角「加载演示素材」体验。<br><br>
+        <span style="font-size:12px;">提示：识别后直接点击画面里的消息框，可在「收到 / 发出 / 无声」之间切换。</span>
+      </div>
+      <canvas id="previewCanvas"></canvas>
+    </div>
+    <div class="legend">
+      <div>
+        <span><i class="dot" style="background:#f59e0b"></i>左侧收到</span>
+        <span style="margin-left:8px;"><i class="dot" style="background:#10b981"></i>右侧发出</span>
+        <span style="margin-left:8px;"><i class="dot" style="background:#94a3b8"></i>无声/封面</span>
+        <span style="margin-left:8px;"><i class="dot" style="background:#38bdf8"></i>上下屏蔽线</span>
+      </div>
+      <span style="font-size:11px;">点击彩色框可切换收发方向</span>
+    </div>
+  </section>
+
+  <!-- 右侧：参数、音效与导出 -->
+  <section class="card">
+    <div class="card-title"><span>3. 节奏、音效与导出</span></div>
+
+    <div id="protocolWarn" class="note warn" style="display:none;"></div>
+
+    <div class="stats-grid">
+      <div class="stat-box"><div class="num" id="statPages">0</div><div class="lbl">总页数</div></div>
+      <div class="stat-box"><div class="num" id="statMsgs">0</div><div class="lbl">总弹出条数</div></div>
+      <div class="stat-box"><div class="num" id="statDur">00:00</div><div class="lbl">预计总时长</div></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <div class="field-row"><label>顶部标题栏屏蔽线</label><strong id="valTop">11.5%</strong></div>
+      <input type="range" id="rngTop" min="0" max="25" step="0.5" value="11.5" />
+    </div>
+    <div class="field">
+      <div class="field-row"><label>底部输入框屏蔽线</label><strong id="valBot">7.5%</strong></div>
+      <input type="range" id="rngBot" min="0" max="25" step="0.5" value="7.5" />
+    </div>
+    <div class="field">
+      <div class="field-row"><label>气泡合并间隙阈值</label><strong id="valGap">0.8%</strong></div>
+      <input type="range" id="rngGap" min="0.3" max="3.0" step="0.1" value="0.8" />
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <div class="field-row"><label>播放节奏倍率（越大越快）</label><strong id="valSpeed">1.00x</strong></div>
+      <input type="range" id="rngSpeed" min="0.5" max="2.5" step="0.02" value="1.00" />
+    </div>
+    <div class="field">
+      <label>按目标总时长自动算倍速（格式 分:秒，如 04:50）</label>
+      <div class="field-row">
+        <input type="text" id="inpTargetDur" placeholder="例如 04:50" />
+        <button class="btn btn-sm" id="btnApplyDur" style="flex-shrink:0;">应用</button>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label>内置提示音风格</label>
+      <select id="selPreset">
+        <option value="pop">清脆气泡（默认）</option>
+        <option value="drop">轻快水滴</option>
+        <option value="tap">极简轻敲</option>
+      </select>
+    </div>
+    <div class="field-row">
+      <button class="btn btn-sm" id="btnPlayRecv" style="flex:1;">🔊 试听收到音</button>
+      <button class="btn btn-sm" id="btnPlaySend" style="flex:1;">🔊 试听发出音</button>
+    </div>
+    <div class="field-row">
+      <label class="btn btn-sm" style="flex:1;">
+        上传收到音<input type="file" id="inpRecvSfx" accept="audio/*" hidden />
+      </label>
+      <label class="btn btn-sm" style="flex:1;">
+        上传发出音<input type="file" id="inpSendSfx" accept="audio/*" hidden />
+      </label>
+    </div>
+    <div id="sfxInfo" style="font-size:11px;color:var(--muted);">当前使用内置合成双音效（上传自定义音频会自动裁掉静音并只留单声）</div>
+
+    <div class="divider"></div>
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="field-row">
+        <span id="progressText" style="font-size:12px;">准备渲染...</span>
+        <span id="progressPct" style="font-size:12px;font-weight:700;">0%</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fill" id="progressFill"></div></div>
+    </div>
+
+    <div class="field-row">
+      <button class="btn btn-primary" id="btnExport" style="flex:1;padding:10px;" disabled>导出 1080p 视频</button>
+      <button class="btn btn-danger" id="btnCancel" style="display:none;padding:10px;">取消</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const CANVAS_W = 1080;
+  const CANVAS_H = 1920;
+  const FPS = 30;
+  const SR = 48000; // 48kHz 同时兼容 AAC 与 Opus
+
+  const state = {
+    pages: [],        // { id, name, img, width, height, bgColor, isLight, yTop, yBot, msgs: [{kind, y1, y2}] }
+    selectedIdx: -1,
+    topRatio: 0.115,
+    botRatio: 0.075,
+    gapRatio: 0.008,
+    speed: 1.0,
+    preset: 'pop',
+    customRecv: null, // Float32Array (mono/stereo -> stored as {L, R})
+    customSend: null,
+    exporting: false,
+    cancelFlag: false,
+    testingTimer: null,
+    audioCtx: null,
+    canWebCodecsMP4: false,
+    videoCodec: null,
+    audioCodec: null,
+    audioMuxerType: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const previewCanvas = $('previewCanvas');
+  const pCtx = previewCanvas.getContext('2d');
+
+  // ==================== 编码能力检测 ====================
+  async function checkCapabilities() {
+    const warnEl = $('protocolWarn');
+    const badge = $('envBadge');
+
+    if (location.protocol === 'file:') {
+      warnEl.style.display = 'block';
+      warnEl.textContent = '当前通过 file:// 直接打开，浏览器会限制高速 MP4 硬件编码。请双击仓库里的 start_windows.bat 或运行 start_mac_linux.sh 启动，即可极速导出 MP4（当前仍可降级导出 WebM）。';
+    } else if (typeof window.Mp4Muxer === 'undefined') {
+      warnEl.style.display = 'block';
+      warnEl.textContent = '未检测到 ./lib/mp4-muxer.js，当前将降级为 WebM 录制导出。请确认 lib/mp4-muxer.js 已放在同级目录。';
+    }
+
+    if (window.isSecureContext && typeof window.Mp4Muxer !== 'undefined' &&
+        'VideoEncoder' in window && 'AudioEncoder' in window) {
+      const vCandidates = ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a', 'avc1.640028'];
+      for (const c of vCandidates) {
+        try {
+          const res = await VideoEncoder.isConfigSupported({
+            codec: c, width: CANVAS_W, height: CANVAS_H, bitrate: 4_000_000, framerate: FPS
+          });
+          if (res.supported) { state.videoCodec = c; break; }
+        } catch (_) {}
+      }
+      const aCandidates = [
+        { codec: 'mp4a.40.2', muxer: 'aac', bitrate: 128000 },
+        { codec: 'opus', muxer: 'opus', bitrate: 128000 }
+      ];
+      for (const ac of aCandidates) {
+        try {
+          const res = await AudioEncoder.isConfigSupported({
+            codec: ac.codec, sampleRate: SR, numberOfChannels: 2, bitrate: ac.bitrate
+          });
+          if (res.supported) {
+            state.audioCodec = ac.codec;
+            state.audioMuxerType = ac.muxer;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (state.videoCodec && state.audioCodec) {
+        state.canWebCodecsMP4 = true;
+        badge.textContent = `极速 MP4 就绪 (${state.audioMuxerType.toUpperCase()})`;
+        badge.className = 'badge';
+        $('btnExport').textContent = '导出 1080p MP4（极速）';
+        return;
+      }
+    }
+    badge.textContent = '兼容模式 (WebM)';
+    badge.className = 'badge warn';
+    $('btnExport').textContent = '导出 1080p WebM（兼容模式）';
+  }
+
+  // ==================== 工具函数 ====================
+  function naturalCompare(a, b) {
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.round(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function getAudioCtx() {
+    if (!state.audioCtx) state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
+    return state.audioCtx;
+  }
+
+  // ==================== 内置合成双音效 & 自定义清洗 ====================
+  function synthSfx(preset, type) {
+    const dur = 0.24;
+    const len = Math.floor(SR * dur);
+    const L = new Float32Array(len);
+    const R = new Float32Array(len);
+
+    for (let i = 0; i < len; i++) {
+      const t = i / SR;
+      let sample = 0;
+      if (preset === 'pop') {
+        if (type === 'recv') {
+          const env = Math.exp(-t * 22) * Math.min(1, t / 0.005);
+          const f1 = 780 + 260 * Math.exp(-t * 35);
+          const f2 = 1170;
+          sample = (Math.sin(2 * Math.PI * f1 * t) * 0.65 + Math.sin(2 * Math.PI * f2 * t) * 0.35) * env * 0.55;
+        } else {
+          const env = Math.exp(-t * 28) * Math.min(1, t / 0.004);
+          const f = 520 + 360 * (t / dur);
+          sample = (Math.sin(2 * Math.PI * f * t) * 0.75 + Math.sin(2 * Math.PI * f * 1.5 * t) * 0.2) * env * 0.52;
+        }
+      } else if (preset === 'drop') {
+        const env = Math.exp(-t * 20) * Math.min(1, t / 0.006);
+        const f = type === 'recv'
+          ? 640 * Math.pow(1.6, Math.min(1, t / 0.09))
+          : 920 * Math.pow(0.68, Math.min(1, t / 0.1));
+        sample = Math.sin(2 * Math.PI * f * t) * env * 0.55;
+      } else { // tap
+        const env = Math.exp(-t * 55) * Math.min(1, t / 0.002);
+        const f = type === 'recv' ? 980 : 620;
+        sample = (Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(2 * Math.PI * f * 2.1 * t)) * env * 0.45;
+      }
+      L[i] = sample;
+      R[i] = sample;
+    }
+    return { L, R };
+  }
+
+  async function decodeAndCleanAudio(file) {
+    const buf = await file.arrayBuffer();
+    const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await tmpCtx.decodeAudioData(buf);
+    await tmpCtx.close();
+
+    // 统一重采样到 48kHz 立体声
+    const targetLen = Math.max(1, Math.ceil(decoded.duration * SR));
+    const offline = new OfflineAudioContext(2, targetLen, SR);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+
+    const ch0 = rendered.getChannelData(0);
+    const ch1 = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : ch0;
+
+    // 自动去开头静音 + 只保留第一声（最多 0.48s）
+    const win = Math.floor(SR * 0.01);
+    const nWin = Math.floor(ch0.length / win);
+    const env = new Float32Array(nWin);
+    let envPeak = 0;
+    for (let w = 0; w < nWin; w++) {
+      let sum = 0;
+      const base = w * win;
+      for (let k = 0; k < win; k++) sum += (Math.abs(ch0[base + k]) + Math.abs(ch1[base + k])) * 0.5;
+      env[w] = sum / win;
+      if (env[w] > envPeak) envPeak = env[w];
+    }
+    if (envPeak < 1e-5) return { L: new Float32Array(ch0), R: new Float32Array(ch1) };
+
+    let startW = 0;
+    for (let w = 0; w < nWin; w++) {
+      if (env[w] >= envPeak * 0.08) { startW = Math.max(0, w - 1); break; }
+    }
+    const startSample = startW * win;
+    const maxEnd = Math.min(ch0.length, startSample + Math.floor(SR * 0.48));
+    let endSample = maxEnd;
+    let quietRun = 0;
+    for (let w = startW + 12; w < Math.min(nWin, Math.floor(maxEnd / win)); w++) {
+      if (env[w] < envPeak * 0.05) {
+        quietRun++;
+        if (quietRun >= 4) { endSample = w * win; break; }
+      } else {
+        quietRun = 0;
+      }
+    }
+
+    const L = ch0.slice(startSample, endSample);
+    const R = ch1.slice(startSample, endSample);
+    const fade = Math.min(L.length, Math.floor(SR * 0.02));
+    for (let i = 0; i < fade; i++) {
+      const gain = 1 - i / fade;
+      L[L.length - fade + i] *= gain;
+      R[R.length - fade + i] *= gain;
+    }
+    return { L, R };
+  }
+
+  function getActiveSfx(type) {
+    if (type === 'recv' && state.customRecv) return state.customRecv;
+    if (type === 'send' && state.customSend) return state.customSend;
+    return synthSfx(state.preset, type);
+  }
+
+  function playSfxNow(type) {
+    const sfx = getActiveSfx(type);
+    const ctx = getAudioCtx();
+    const buf = ctx.createBuffer(2, sfx.L.length, SR);
+    buf.copyToChannel(sfx.L, 0);
+    buf.copyToChannel(sfx.R, 1);
+    const node = ctx.createBufferSource();
+    node.buffer = buf;
+    node.connect(ctx.destination);
+    node.start();
+  }
+
+  // ==================== 黑白背景全兼容气泡识别 ====================
+  function detectPage(img) {
+    const W = img.naturalWidth || img.width;
+    const H = img.naturalHeight || img.height;
+
+    if (H < W * 1.25) {
+      return { bgColor: [0, 0, 0], isLight: false, yTop: 0, yBot: H, msgs: [{ kind: 'cover', y1: 0, y2: H }] };
+    }
+
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const ctx = off.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, W, H).data;
+
+    const yTop = Math.floor(H * state.topRatio);
+    const yBot = Math.floor(H * (1 - state.botRatio));
+    const roiH = Math.max(1, yBot - yTop);
+    const edgeW = Math.max(2, Math.floor(W * 0.02));
+
+    // 采样左右边缘像素估算真实背景色（兼容黑底、深灰、浅灰 #EDEDED、纯白）
+    const rs = [], gs = [], bs = [];
+    const stepY = Math.max(1, Math.floor(roiH / 160));
+    for (let y = yTop; y < yBot; y += stepY) {
+      for (let x = 0; x < edgeW; x++) {
+        const idxL = (y * W + x) * 4;
+        const idxR = (y * W + (W - 1 - x)) * 4;
+        rs.push(data[idxL], data[idxR]);
+        gs.push(data[idxL + 1], data[idxR + 1]);
+        bs.push(data[idxL + 2], data[idxR + 2]);
+      }
+    }
+    const median = (arr) => {
+      arr.sort((a, b) => a - b);
+      return arr[Math.floor(arr.length / 2)] || 0;
+    };
+    const bgR = median(rs), bgG = median(gs), bgB = median(bs);
+    const bgColor = [bgR, bgG, bgB];
+    const luma = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+    const isLight = luma > 128;
+
+    // 检测边缘方差：杂乱非聊天图直接按封面处理
+    let varSum = 0;
+    for (let i = 0; i < rs.length; i++) {
+      const dr = rs[i] - bgR, dg = gs[i] - bgG, db = bs[i] - bgB;
+      varSum += (dr * dr + dg * dg + db * db) / 3;
+    }
+    const std = Math.sqrt(varSum / Math.max(1, rs.length));
+    if (std > 28) {
+      return { bgColor: [0, 0, 0], isLight: false, yTop: 0, yBot: H, msgs: [{ kind: 'cover', y1: 0, y2: H }] };
+    }
+
+    // 浅色背景(#EDEDED)与纯白气泡(#FFFFFF)差值约18，阈值略低以保证白气泡稳定检出
+    const colorThresh = isLight ? 11 : 15;
+    const minRowPixels = Math.max(6, Math.floor(W * 0.006));
+    const rowHasContent = new Uint8Array(roiH);
+
+    for (let ry = 0; ry < roiH; ry++) {
+      const y = yTop + ry;
+      let cnt = 0;
+      for (let x = edgeW; x < W - edgeW; x++) {
+        const idx = (y * W + x) * 4;
+        const diff = Math.max(
+          Math.abs(data[idx] - bgR),
+          Math.abs(data[idx + 1] - bgG),
+          Math.abs(data[idx + 2] - bgB)
+        );
+        if (diff > colorThresh) {
+          cnt++;
+          if (cnt >= minRowPixels) { rowHasContent[ry] = 1; break; }
+        }
+      }
+    }
+
+    const rawSpans = [];
+    let inSpan = false, start = 0;
+    for (let i = 0; i < roiH; i++) {
+      if (rowHasContent[i] && !inSpan) { start = i; inSpan = true; }
+      else if (!rowHasContent[i] && inSpan) { rawSpans.push([start, i]); inSpan = false; }
+    }
+    if (inSpan) rawSpans.push([start, roiH]);
+    if (!rawSpans.length) {
+      return { bgColor, isLight, yTop, yBot, msgs: [{ kind: 'cover', y1: 0, y2: H }] };
+    }
+
+    const minGap = Math.max(6, Math.floor(H * state.gapRatio));
+    const merged = [rawSpans[0]];
+    for (let i = 1; i < rawSpans.length; i++) {
+      const [s, e] = rawSpans[i];
+      if (s - merged[merged.length - 1][1] < minGap) merged[merged.length - 1][1] = e;
+      else merged.push([s, e]);
+    }
+
+    const lx1 = Math.floor(W * 0.025), lx2 = Math.floor(W * 0.145);
+    const rx1 = Math.floor(W * 0.855), rx2 = Math.floor(W * 0.975);
+    const avatarH = Math.max(20, Math.floor(W * 0.14));
+    const avatarThresh = 0.05;
+
+    const classified = [];
+    for (const [s, e] of merged) {
+      const sh = e - s;
+      if (sh < Math.max(8, Math.floor(H * 0.004))) continue;
+      const sliceH = Math.min(sh, avatarH);
+
+      let lHit = 0, rHit = 0;
+      for (let ry = s; ry < s + sliceH; ry++) {
+        const y = yTop + ry;
+        for (let x = lx1; x < lx2; x++) {
+          const idx = (y * W + x) * 4;
+          if (Math.max(Math.abs(data[idx]-bgR), Math.abs(data[idx+1]-bgG), Math.abs(data[idx+2]-bgB)) > colorThresh) lHit++;
+        }
+        for (let x = rx1; x < rx2; x++) {
+          const idx = (y * W + x) * 4;
+          if (Math.max(Math.abs(data[idx]-bgR), Math.abs(data[idx+1]-bgG), Math.abs(data[idx+2]-bgB)) > colorThresh) rHit++;
+        }
+      }
+      const lScore = lHit / Math.max(1, sliceH * (lx2 - lx1));
+      const rScore = rHit / Math.max(1, sliceH * (rx2 - rx1));
+
+      let kind;
+      if (lScore >= avatarThresh && lScore >= rScore) kind = 'left';
+      else if (rScore >= avatarThresh && rScore > lScore) kind = 'right';
+      else {
+        let minX = W, maxX = 0;
+        for (let ry = s; ry < e; ry += 2) {
+          const y = yTop + ry;
+          for (let x = edgeW; x < W - edgeW; x += 2) {
+            const idx = (y * W + x) * 4;
+            if (Math.max(Math.abs(data[idx]-bgR), Math.abs(data[idx+1]-bgG), Math.abs(data[idx+2]-bgB)) > colorThresh) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+            }
+          }
+        }
+        const cx = minX <= maxX ? (minX + maxX) / 2 / W : 0.5;
+        const isNotice = cx >= 0.35 && cx <= 0.65 && sh < H * 0.068;
+        kind = isNotice ? 'notice' : 'attach_prev';
+      }
+      classified.push({ kind, y1: yTop + s, y2: yTop + e });
+    }
+
+    const msgs = [];
+    let pendingY1 = null;
+    for (const item of classified) {
+      if (item.kind === 'left' || item.kind === 'right') {
+        msgs.push({ kind: item.kind, y1: pendingY1 !== null ? pendingY1 : item.y1, y2: item.y2 });
+        pendingY1 = null;
+      } else if (item.kind === 'notice') {
+        if (pendingY1 === null) pendingY1 = item.y1;
+      } else {
+        if (msgs.length) msgs[msgs.length - 1].y2 = item.y2;
+        else if (pendingY1 === null) pendingY1 = item.y1;
+      }
+    }
+
+    if (!msgs.length) return { bgColor, isLight, yTop, yBot, msgs: [{ kind: 'cover', y1: 0, y2: H }] };
+    return { bgColor, isLight, yTop, yBot, msgs };
+  }
+
+  function calcFrames(msg, pageH, isLast, speed = state.speed) {
+    let dur;
+    if (msg.kind === 'cover') {
+      dur = 2.0;
+    } else {
+      const ratio = (msg.y2 - msg.y1) / pageH;
+      dur = Math.max(1.5, Math.min(3.2, 1.5 + ratio * 5.5));
+      if (isLast) dur += 0.6;
+    }
+    return Math.max(1, Math.round((dur / Math.max(0.1, speed)) * FPS));
+  }
+
+  function calcTotalStats(speed = state.speed) {
+    let totalMsgs = 0, totalFrames = 0;
+    for (const p of state.pages) {
+      for (let i = 0; i < p.msgs.length; i++) {
+        totalMsgs++;
+        totalFrames += calcFrames(p.msgs[i], p.height, i === p.msgs.length - 1, speed);
+      }
+    }
+    return { totalMsgs, totalFrames, totalSec: totalFrames / FPS };
+  }
+
+  // ==================== 渲染画面到 1080x1920 画布 ====================
+  function drawStepToCanvas(ctx, page, msgIdx) {
+    const bgCss = `rgb(${page.bgColor[0]},${page.bgColor[1]},${page.bgColor[2]})`;
+    ctx.fillStyle = page.msgs[0].kind === 'cover' ? '#000000' : bgCss;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    const scale = Math.min(CANVAS_W / page.width, CANVAS_H / page.height);
+    const nw = Math.round(page.width * scale);
+    const nh = Math.round(page.height * scale);
+    const ox = Math.floor((CANVAS_W - nw) / 2);
+    const oy = Math.floor((CANVAS_H - nh) / 2);
+
+    ctx.drawImage(page.img, ox, oy, nw, nh);
+
+    const msg = page.msgs[msgIdx];
+    const isLast = msgIdx === page.msgs.length - 1;
+    if (msg.kind !== 'cover' && !isLast) {
+      const cutImgY = Math.min(page.height, msg.y2 + Math.max(10, Math.floor(page.height * 0.008)));
+      const cutCanvasY = oy + Math.round(cutImgY * scale);
+      ctx.fillStyle = bgCss;
+      ctx.fillRect(ox, cutCanvasY, nw, CANVAS_H - cutCanvasY);
+    }
+  }
+
+  // ==================== UI 刷新与预览 ====================
+  function renderPageList() {
+    const list = $('pageList');
+    list.innerHTML = '';
+    $('pageCountLbl').textContent = `${state.pages.length} 张`;
+
+    state.pages.forEach((p, idx) => {
+      const el = document.createElement('div');
+      el.className = 'page-item' + (idx === state.selectedIdx ? ' active' : '');
+      el.innerHTML = `
+        <img class="page-thumb" src="${p.img.src}" alt="" />
+        <div class="page-meta">
+          <div class="page-name" title="${p.name}">${idx + 1}. ${p.name}</div>
+          <div class="page-sub">${p.msgs.length} 条 · ${p.isLight ? '浅色' : '深色'}</div>
+        </div>
+        <div class="page-ops">
+          <button class="icon-btn" data-act="up" title="上移">▲</button>
+          <button class="icon-btn" data-act="down" title="下移">▼</button>
+          <button class="icon-btn" data-act="del" title="删除">✕</button>
+        </div>
+      `;
+      el.addEventListener('click', (e) => {
+        const act = e.target.dataset && e.target.dataset.act;
+        if (act === 'up' && idx > 0) {
+          [state.pages[idx - 1], state.pages[idx]] = [state.pages[idx], state.pages[idx - 1]];
+          if (state.selectedIdx === idx) state.selectedIdx = idx - 1;
+          else if (state.selectedIdx === idx - 1) state.selectedIdx = idx;
+          refreshAll();
+        } else if (act === 'down' && idx < state.pages.length - 1) {
+          [state.pages[idx + 1], state.pages[idx]] = [state.pages[idx], state.pages[idx + 1]];
+          if (state.selectedIdx === idx) state.selectedIdx = idx + 1;
+          else if (state.selectedIdx === idx + 1) state.selectedIdx = idx;
+          refreshAll();
+        } else if (act === 'del') {
+          state.pages.splice(idx, 1);
+          if (state.selectedIdx >= state.pages.length) state.selectedIdx = state.pages.length - 1;
+          refreshAll();
+        } else {
+          stopPagePreview();
+          state.selectedIdx = idx;
+          refreshAll();
+        }
+      });
+      list.appendChild(el);
+    });
+  }
+
+  function renderPreview() {
+    if (state.selectedIdx < 0 || !state.pages[state.selectedIdx]) {
+      previewCanvas.style.display = 'none';
+      $('emptyTip').style.display = 'block';
+      $('btnTestPage').disabled = true;
+      $('previewTitle').textContent = '2. 识别预览与点击纠错';
+      return;
+    }
+    const p = state.pages[state.selectedIdx];
+    $('emptyTip').style.display = 'none';
+    previewCanvas.style.display = 'block';
+    $('btnTestPage').disabled = false;
+    $('previewTitle').textContent = `2. 预览：${p.name}（${p.isLight ? '浅色' : '深色'} · ${p.msgs.length} 条）`;
+
+    previewCanvas.width = p.width;
+    previewCanvas.height = p.height;
+    pCtx.drawImage(p.img, 0, 0);
+
+    const lw = Math.max(3, Math.round(p.width * 0.004));
+    // 上下屏蔽线
+    pCtx.strokeStyle = '#38bdf8';
+    pCtx.lineWidth = lw;
+    pCtx.setLineDash([12, 8]);
+    pCtx.beginPath();
+    pCtx.moveTo(0, p.yTop); pCtx.lineTo(p.width, p.yTop);
+    pCtx.moveTo(0, p.yBot); pCtx.lineTo(p.width, p.yBot);
+    pCtx.stroke();
+    pCtx.setLineDash([]);
+
+    // 消息框
+    const fontSize = Math.max(18, Math.round(p.width * 0.028));
+    pCtx.font = `bold ${fontSize}px sans-serif`;
+    p.msgs.forEach((m, idx) => {
+      const color = m.kind === 'left' ? '#f59e0b' : m.kind === 'right' ? '#10b981' : '#94a3b8';
+      const tag = m.kind === 'left' ? `#${idx + 1} 收到` : m.kind === 'right' ? `#${idx + 1} 发出` : `#${idx + 1} 无声`;
+      pCtx.strokeStyle = color;
+      pCtx.lineWidth = lw;
+      pCtx.strokeRect(8, m.y1, p.width - 16, Math.max(10, m.y2 - m.y1));
+
+      const tw = pCtx.measureText(tag).width + 16;
+      const th = fontSize + 10;
+      pCtx.fillStyle = color;
+      pCtx.fillRect(10, m.y1 + 2, tw, th);
+      pCtx.fillStyle = '#090d16';
+      pCtx.fillText(tag, 18, m.y1 + fontSize + 4);
+    });
+  }
+
+  function updateStats() {
+    const { totalMsgs, totalSec } = calcTotalStats();
+    $('statPages').textContent = state.pages.length;
+    $('statMsgs').textContent = totalMsgs;
+    $('statDur').textContent = formatTime(totalSec);
+    $('btnExport').disabled = state.pages.length === 0 || state.exporting;
+  }
+
+  function refreshAll() {
+    renderPageList();
+    renderPreview();
+    updateStats();
+  }
+
+  function redetectAll() {
+    state.pages.forEach((p) => {
+      const res = detectPage(p.img);
+      Object.assign(p, res);
+    });
+    refreshAll();
+  }
+
+  // 点击预览画布切换单条消息方向
+  previewCanvas.addEventListener('click', (e) => {
+    if (state.testingTimer || state.selectedIdx < 0) return;
+    const p = state.pages[state.selectedIdx];
+    const rect = previewCanvas.getBoundingClientRect();
+    const y = ((e.clientY - rect.top) / rect.height) * p.height;
+    for (const m of p.msgs) {
+      if (y >= m.y1 && y <= m.y2) {
+        m.kind = m.kind === 'left' ? 'right' : m.kind === 'right' ? 'cover' : 'left';
+        renderPreview();
+        updateStats();
+        break;
+      }
+    }
+  });
+
+  // 试看当前页动画
+  function stopPagePreview() {
+    if (state.testingTimer) {
+      clearTimeout(state.testingTimer);
+      state.testingTimer = null;
+    }
+    $('btnTestPage').style.display = 'inline-flex';
+    $('btnStopTest').style.display = 'none';
+    renderPreview();
+  }
+
+  $('btnTestPage').addEventListener('click', () => {
+    if (state.selectedIdx < 0) return;
+    const p = state.pages[state.selectedIdx];
+    $('btnTestPage').style.display = 'none';
+    $('btnStopTest').style.display = 'inline-flex';
+    previewCanvas.width = CANVAS_W;
+    previewCanvas.height = CANVAS_H;
+
+    let step = 0;
+    const next = () => {
+      if (step >= p.msgs.length) { stopPagePreview(); return; }
+      const msg = p.msgs[step];
+      drawStepToCanvas(pCtx, p, step);
+      if (msg.kind === 'left') playSfxNow('recv');
+      else if (msg.kind === 'right') playSfxNow('send');
+      const frames = calcFrames(msg, p.height, step === p.msgs.length - 1);
+      step++;
+      state.testingTimer = setTimeout(next, (frames / FPS) * 1000);
+    };
+    next();
+  });
+  $('btnStopTest').addEventListener('click', stopPagePreview);
+
+  // ==================== 加载图片 & 演示素材 ====================
+  async function loadFiles(fileList) {
+    const files = Array.from(fileList)
+      .filter((f) => f.type.startsWith('image/'))
+      .sort((a, b) => naturalCompare(a.name, b.name));
+    if (!files.length) return;
+
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = url;
+      });
+      const det = detectPage(img);
+      state.pages.push({
+        id: Math.random().toString(36).slice(2),
+        name: f.name,
+        img,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        ...det
+      });
+    }
+    if (state.selectedIdx < 0) state.selectedIdx = 0;
+    refreshAll();
+  }
+
+  function makeDemoImage(isLight) {
+    const W = 720, H = 1480;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const bg = isLight ? '#EDEDED' : '#111111';
+    const bar = isLight ? '#E5E5E5' : '#191919';
+    const leftBubble = isLight ? '#FFFFFF' : '#2C2C2C';
+    const rightBubble = isLight ? '#95EC69' : '#3EB575';
+    const txtDark = isLight ? '#111111' : '#F2F2F2';
+
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    // 顶部栏
+    g.fillStyle = bar; g.fillRect(0, 0, W, 150);
+    g.fillStyle = txtDark; g.font = 'bold 30px sans-serif';
+    g.fillText(isLight ? '浅色模式演示群 (2)' : '深色模式演示对话', 220, 108);
+    // 底部输入框
+    g.fillStyle = bar; g.fillRect(0, H - 105, W, 105);
+    g.fillStyle = isLight ? '#FFFFFF' : '#262626';
+    g.fillRect(90, H - 82, 480, 58);
+
+    // 时间戳
+    g.fillStyle = '#888888'; g.font = '22px sans-serif';
+    g.fillText('昨天 21:30', 305, 210);
+
+    const rows = [
+      { side: 'left',  y: 250, h: 86,  text: isLight ? '浅色白气泡也能准确识别吗？' : '深色模式自动切分准不准？' },
+      { side: 'right', y: 375, h: 86,  text: '没问题，边缘底色自动采样！' },
+      { side: 'left',  y: 500, h: 135, text: '那收到和发出提示音不同步怎么办？\n长视频后面会不会声音提前？' },
+      { side: 'right', y: 675, h: 105, text: '按精确帧号对齐 48kHz 音轨，\n几十分钟也是 0 漂移。' },
+      { side: 'left',  y: 825, h: 86,  text: '太棒了，断网本地就能用！' }
+    ];
+
+    rows.forEach((r) => {
+      if (r.side === 'left') {
+        g.fillStyle = '#3B82F6'; g.fillRect(28, r.y, 72, 72);
+        g.fillStyle = leftBubble; g.fillRect(118, r.y, 460, r.h);
+        g.fillStyle = txtDark;
+      } else {
+        g.fillStyle = '#F59E0B'; g.fillRect(W - 100, r.y, 72, 72);
+        g.fillStyle = rightBubble; g.fillRect(W - 118 - 440, r.y, 440, r.h);
+        g.fillStyle = '#111111';
+      }
+      g.font = '26px sans-serif';
+      r.text.split('\n').forEach((line, li) => {
+        const tx = r.side === 'left' ? 140 : W - 118 - 420;
+        g.fillText(line, tx, r.y + 48 + li * 40);
+      });
+    });
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.src = c.toDataURL('image/png');
+    });
+  }
+
+  $('btnDemo').addEventListener('click', async () => {
+    stopPagePreview();
+    state.pages = [];
+    const darkImg = await makeDemoImage(false);
+    const lightImg = await makeDemoImage(true);
+    [
+      { name: '01_深色主题演示.png', img: darkImg },
+      { name: '02_浅色主题演示.png', img: lightImg }
+    ].forEach((item) => {
+      const det = detectPage(item.img);
+      state.pages.push({
+        id: Math.random().toString(36).slice(2),
+        name: item.name,
+        img: item.img,
+        width: item.img.naturalWidth,
+        height: item.img.naturalHeight,
+        ...det
+      });
+    });
+    state.selectedIdx = 0;
+    refreshAll();
+  });
+
+  $('btnClear').addEventListener('click', () => {
+    stopPagePreview();
+    state.pages = [];
+    state.selectedIdx = -1;
+    refreshAll();
+  });
+
+  // ==================== 导出视频核心引擎 ====================
+  function buildFullAudioBuffer(events, totalFrames) {
+    const totalSamples = Math.ceil((totalFrames / FPS) * SR);
+    const L = new Float32Array(totalSamples);
+    const R = new Float32Array(totalSamples);
+    const recvSfx = getActiveSfx('recv');
+    const sendSfx = getActiveSfx('send');
+
+    for (const ev of events) {
+      const sfx = ev.type === 'send' ? sendSfx : recvSfx;
+      const start = Math.round((ev.frameIdx / FPS) * SR);
+      const end = Math.min(totalSamples, start + sfx.L.length);
+      for (let i = start; i < end; i++) {
+        const k = i - start;
+        L[i] += sfx.L[k];
+        R[i] += sfx.R[k];
+      }
+    }
+    for (let i = 0; i < totalSamples; i++) {
+      if (L[i] > 1) L[i] = 1; else if (L[i] < -1) L[i] = -1;
+      if (R[i] > 1) R[i] = 1; else if (R[i] < -1) R[i] = -1;
+    }
+    return { L, R, totalSamples };
+  }
+
+  function setProgress(pct, text) {
+    $('progressWrap').classList.add('show');
+    $('progressFill').style.width = `${Math.min(100, Math.max(0, pct))}%`;
+    $('progressPct').textContent = `${Math.round(pct)}%`;
+    $('progressText').textContent = text;
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  async function exportMP4(plan, events, totalFrames) {
+    setProgress(2, '正在合成零漂移音轨...');
+    const { L, R, totalSamples } = buildFullAudioBuffer(events, totalFrames);
+
+    const muxer = new window.Mp4Muxer.Muxer({
+      target: new window.Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: CANVAS_W, height: CANVAS_H },
+      audio: { codec: state.audioMuxerType, numberOfChannels: 2, sampleRate: SR },
+      fastStart: 'in-memory'
+    });
+
+    let encodeErr = null;
+    const videoEncoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (e) => { encodeErr = e; }
+    });
+    videoEncoder.configure({
+      codec: state.videoCodec,
+      width: CANVAS_W,
+      height: CANVAS_H,
+      bitrate: 4_000_000,
+      framerate: FPS
+    });
+
+    const audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+      error: (e) => { encodeErr = e; }
+    });
+    audioEncoder.configure({
+      codec: state.audioCodec,
+      sampleRate: SR,
+      numberOfChannels: 2,
+      bitrate: 128000
+    });
+
+    // 1. 编码完整音频（按 0.1 秒切片，防止大数组内存暴涨）
+    setProgress(8, '正在编码音频流...');
+    const chunkSize = 4800;
+    for (let off = 0; off < totalSamples; off += chunkSize) {
+      if (state.cancelFlag || encodeErr) break;
+      const count = Math.min(chunkSize, totalSamples - off);
+      const planar = new Float32Array(count * 2);
+      planar.set(L.subarray(off, off + count), 0);
+      planar.set(R.subarray(off, off + count), count);
+      const ad = new AudioData({
+        format: 'f32-planar',
+        sampleRate: SR,
+        numberOfChannels: 2,
+        numberOfFrames: count,
+        timestamp: Math.round((off / SR) * 1_000_000),
+        data: planar
+      });
+      audioEncoder.encode(ad);
+      ad.close();
+      if (audioEncoder.encodeQueueSize > 16) await new Promise((r) => setTimeout(r, 10));
+    }
+
+    // 2. 逐帧编码视频
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = CANVAS_W;
+    workCanvas.height = CANVAS_H;
+    const wCtx = workCanvas.getContext('2d');
+    const frameDurUs = Math.round(1_000_000 / FPS);
+    let fIdx = 0;
+
+    for (const step of plan) {
+      if (state.cancelFlag || encodeErr) break;
+      drawStepToCanvas(wCtx, step.page, step.msgIdx);
+      for (let k = 0; k < step.nFrames; k++) {
+        if (state.cancelFlag || encodeErr) break;
+        while (videoEncoder.encodeQueueSize > 8) {
+          await new Promise((r) => setTimeout(r, 12));
+        }
+        const vf = new VideoFrame(workCanvas, {
+          timestamp: Math.round((fIdx / FPS) * 1_000_000),
+          duration: frameDurUs
+        });
+        videoEncoder.encode(vf, { keyFrame: k === 0 || (fIdx % (FPS * 2) === 0) });
+        vf.close();
+        fIdx++;
+        if (fIdx % 15 === 0) {
+          setProgress(10 + (fIdx / totalFrames) * 86, `正在编码视频帧 ${fIdx} / ${totalFrames}...`);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+    }
+
+    if (state.cancelFlag) {
+      videoEncoder.close();
+      audioEncoder.close();
+      return;
+    }
+    if (encodeErr) throw encodeErr;
+
+    setProgress(98, '正在封装 MP4 文件...');
+    await videoEncoder.flush();
+    await audioEncoder.flush();
+    videoEncoder.close();
+    audioEncoder.close();
+    muxer.finalize();
+
+    const blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
+    downloadBlob(blob, `wechat_chat_${Date.now()}.mp4`);
+    setProgress(100, '导出完成！MP4 已开始下载');
+  }
+
+  async function exportWebMFallback(plan, events, totalFrames) {
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = CANVAS_W;
+    workCanvas.height = CANVAS_H;
+    const wCtx = workCanvas.getContext('2d');
+
+    const { L, R, totalSamples } = buildFullAudioBuffer(events, totalFrames);
+    const ctx = getAudioCtx();
+    const audioBuf = ctx.createBuffer(2, totalSamples, SR);
+    audioBuf.copyToChannel(L, 0);
+    audioBuf.copyToChannel(R, 1);
+
+    const dest = ctx.createMediaStreamDestination();
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(dest);
+
+    const stream = new MediaStream([
+      ...workCanvas.captureStream(FPS).getVideoTracks(),
+      ...dest.stream.getAudioTracks()
+    ]);
+
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+      ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+
+    const done = new Promise((resolve) => { rec.onstop = resolve; });
+    rec.start(500);
+    src.start();
+    const t0 = ctx.currentTime;
+    const totalSec = totalFrames / FPS;
+
+    // 预计算每个 step 的起止时间
+    const timeline = [];
+    let acc = 0;
+    for (const s of plan) {
+      timeline.push({ ...s, tStart: acc / FPS, tEnd: (acc + s.nFrames) / FPS });
+      acc += s.nFrames;
+    }
+
+    let lastStep = -1;
+    while (!state.cancelFlag) {
+      const elapsed = ctx.currentTime - t0;
+      if (elapsed >= totalSec) break;
+      const idx = timeline.findIndex((t) => elapsed >= t.tStart && elapsed < t.tEnd);
+      if (idx !== -1 && idx !== lastStep) {
+        drawStepToCanvas(wCtx, timeline[idx].page, timeline[idx].msgIdx);
+        lastStep = idx;
+      }
+      setProgress((elapsed / totalSec) * 98, `兼容模式实时录制中 ${formatTime(elapsed)} / ${formatTime(totalSec)}...`);
+      await new Promise((r) => setTimeout(r, 33));
+    }
+
+    try { src.stop(); } catch (_) {}
+    rec.stop();
+    await done;
+    if (!state.cancelFlag) {
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      downloadBlob(blob, `wechat_chat_${Date.now()}.webm`);
+      setProgress(100, '导出完成！WebM 已开始下载');
+    }
+  }
+
+  $('btnExport').addEventListener('click', async () => {
+    if (!state.pages.length || state.exporting) return;
+    stopPagePreview();
+    state.exporting = true;
+    state.cancelFlag = false;
+    $('btnExport').disabled = true;
+    $('btnCancel').style.display = 'inline-flex';
+
+    try {
+      const plan = [];
+      const events = [];
+      let totalFrames = 0;
+      for (const page of state.pages) {
+        for (let i = 0; i < page.msgs.length; i++) {
+          const msg = page.msgs[i];
+          const nFrames = calcFrames(msg, page.height, i === page.msgs.length - 1);
+          plan.push({ page, msgIdx: i, nFrames });
+          if (msg.kind === 'left') events.push({ frameIdx: totalFrames, type: 'recv' });
+          else if (msg.kind === 'right') events.push({ frameIdx: totalFrames, type: 'send' });
+          totalFrames += nFrames;
+        }
+      }
+
+      if (state.canWebCodecsMP4) {
+        await exportMP4(plan, events, totalFrames);
+      } else {
+        await exportWebMFallback(plan, events, totalFrames);
+      }
+    } catch (err) {
+      console.error(err);
+      alert('导出失败：' + (err && err.message ? err.message : err));
+      setProgress(0, '导出中断');
+    } finally {
+      state.exporting = false;
+      $('btnCancel').style.display = 'none';
+      updateStats();
+    }
+  });
+
+  $('btnCancel').addEventListener('click', () => {
+    state.cancelFlag = true;
+    setProgress(0, '已取消导出');
+  });
+
+  // ==================== 控件绑定 ====================
+  const dz = $('dropzone');
+  const fi = $('fileInput');
+  dz.addEventListener('click', () => fi.click());
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    loadFiles(e.dataTransfer.files);
+  });
+  fi.addEventListener('change', (e) => { loadFiles(e.target.files); fi.value = ''; });
+
+  $('rngTop').addEventListener('input', (e) => {
+    state.topRatio = parseFloat(e.target.value) / 100;
+    $('valTop').textContent = `${e.target.value}%`;
+    redetectAll();
+  });
+  $('rngBot').addEventListener('input', (e) => {
+    state.botRatio = parseFloat(e.target.value) / 100;
+    $('valBot').textContent = `${e.target.value}%`;
+    redetectAll();
+  });
+  $('rngGap').addEventListener('input', (e) => {
+    state.gapRatio = parseFloat(e.target.value) / 100;
+    $('valGap').textContent = `${e.target.value}%`;
+    redetectAll();
+  });
+  $('rngSpeed').addEventListener('input', (e) => {
+    state.speed = parseFloat(e.target.value);
+    $('valSpeed').textContent = `${state.speed.toFixed(2)}x`;
+    updateStats();
+  });
+  $('btnApplyDur').addEventListener('click', () => {
+    if (!state.pages.length) return;
+    const raw = $('inpTargetDur').value.trim();
+    const m = raw.match(/^(\d+):(\d{1,2})$/);
+    let targetSec = 0;
+    if (m) targetSec = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+    else if (/^\d+(\.\d+)?$/.test(raw)) targetSec = parseFloat(raw);
+    if (targetSec <= 0) { alert('请输入如 04:50 或秒数（如 290）'); return; }
+
+    const baseSec = calcTotalStats(1.0).totalSec;
+    const newSpeed = Math.max(0.5, Math.min(2.5, baseSec / targetSec));
+    state.speed = Math.round(newSpeed * 100) / 100;
+    $('rngSpeed').value = state.speed;
+    $('valSpeed').textContent = `${state.speed.toFixed(2)}x`;
+    updateStats();
+  });
+
+  $('selPreset').addEventListener('change', (e) => {
+    state.preset = e.target.value;
+    state.customRecv = null;
+    state.customSend = null;
+    $('sfxInfo').textContent = '已切换内置合成双音效';
+  });
+  $('btnPlayRecv').addEventListener('click', () => playSfxNow('recv'));
+  $('btnPlaySend').addEventListener('click', () => playSfxNow('send'));
+
+  $('inpRecvSfx').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    state.customRecv = await decodeAndCleanAudio(f);
+    $('sfxInfo').textContent = `已加载自定义收到音：${f.name}（清洗后 ${(state.customRecv.L.length/SR).toFixed(2)}s）`;
+    playSfxNow('recv');
+  });
+  $('inpSendSfx').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    state.customSend = await decodeAndCleanAudio(f);
+    $('sfxInfo').textContent = `已加载自定义发出音：${f.name}（清洗后 ${(state.customSend.L.length/SR).toFixed(2)}s）`;
+    playSfxNow('send');
+  });
+
+  checkCapabilities();
+})();
+</script>
+</body>
+</html>
